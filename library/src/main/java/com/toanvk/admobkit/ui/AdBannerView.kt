@@ -1,0 +1,323 @@
+package com.toanvk.admobkit.ui
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.SvgDecoder
+import com.toanvk.admobkit.AdMobKit
+import com.toanvk.admobkit.BannerAdState
+import com.toanvk.admobkit.FallbackBannerItem
+import com.toanvk.admobkit.nextCarouselIndex
+import com.toanvk.admobkit.toCoilModel
+import kotlinx.coroutines.delay
+
+private val BANNER_HEIGHT = 50.dp
+private val BANNER_MAX_WIDTH = 320.dp
+private const val MIN_ROTATE_INTERVAL_MS = 3_000L
+
+/**
+ * Banner quảng cáo AdMob chuẩn 320×50 dùng chung xuyên suốt ứng dụng:
+ * - Tách biệt nội dung phía trên bằng đường kẻ mảnh + khoảng đệm chống bấm nhầm.
+ * - Giữ cố định chiều cao 50dp tránh nhảy layout.
+ * - Hiển thị Skeleton loading khi đang tải.
+ * - Hiển thị carousel thông tin mặc định (tự đổi sau mỗi [rotateIntervalMs], quay vòng) khi lỗi.
+ */
+@Composable
+fun AdBannerView(
+    modifier: Modifier = Modifier,
+    adUnitId: String = AdMobKit.currentConfig.defaultBannerAdUnitId,
+    fallbackItems: List<FallbackBannerItem> = AdMobKit.currentConfig.defaultFallbackItems,
+    rotateIntervalMs: Long = AdMobKit.currentConfig.fallbackRotateIntervalMs,
+) {
+    val bannerState by AdMobKit.bannerAdState.collectAsStateWithLifecycle()
+
+    AdBannerContainer(
+        bannerState = bannerState,
+        fallbackItems = fallbackItems,
+        rotateIntervalMs = rotateIntervalMs,
+        modifier = modifier,
+    ) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                val adView = AdMobKit.getSharedBannerAdView(context, adUnitId)
+
+                // Gỡ AdView khỏi parent cũ khi chuyển tab/màn hình để giữ singleton không tải lại
+                (adView.parent as? ViewGroup)?.removeView(adView)
+
+                FrameLayout(context).apply {
+                    addView(adView)
+                }
+            },
+            update = { _ ->
+                // Không gọi loadAd() khi recompose
+            },
+        )
+    }
+}
+
+@Composable
+internal fun AdBannerContainer(
+    bannerState: BannerAdState,
+    fallbackItems: List<FallbackBannerItem>,
+    rotateIntervalMs: Long,
+    modifier: Modifier = Modifier,
+    adContent: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface),
+    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(BANNER_HEIGHT),
+            contentAlignment = Alignment.Center,
+        ) {
+            adContent()
+
+            when (bannerState) {
+                BannerAdState.LOADING -> BannerSkeleton()
+                BannerAdState.FAILED -> BannerFallbackCarousel(
+                    items = fallbackItems,
+                    rotateIntervalMs = rotateIntervalMs,
+                )
+                BannerAdState.LOADED -> Unit
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+    }
+}
+
+@Composable
+private fun BannerSkeleton(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "adkit_banner_skeleton")
+    val shimmerProgress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "adkit_shimmer_progress",
+    )
+
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant
+    val highlightColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val brush = Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(x = -300f + shimmerProgress * 900f, y = 0f),
+        end = Offset(x = shimmerProgress * 900f, y = 100f),
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = BANNER_MAX_WIDTH)
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(brush),
+        )
+    }
+}
+
+@Composable
+private fun BannerFallbackCarousel(
+    items: List<FallbackBannerItem>,
+    rotateIntervalMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    if (items.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        )
+        return
+    }
+
+    var currentIndex by remember(items) { mutableIntStateOf(0) }
+    val effectiveIntervalMs = rotateIntervalMs.coerceAtLeast(MIN_ROTATE_INTERVAL_MS)
+
+    // Chỉ tự động xoay vòng khi có từ 2 item trở lên
+    if (items.size > 1) {
+        LaunchedEffect(items, effectiveIntervalMs) {
+            while (true) {
+                delay(effectiveIntervalMs)
+                currentIndex = nextCarouselIndex(currentIndex, items.size)
+            }
+        }
+    }
+
+    val context = LocalContext.current
+    val svgImageLoader = remember(context) {
+        ImageLoader.Builder(context.applicationContext)
+            .components { add(SvgDecoder.Factory()) }
+            .build()
+    }
+
+    val currentItem = items[currentIndex.coerceIn(0, items.lastIndex)]
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = currentItem,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(300)) togetherWith fadeOut(animationSpec = tween(300))
+            },
+            label = "adkit_fallback_carousel",
+        ) { item ->
+            FallbackBannerCard(
+                item = item,
+                imageLoader = svgImageLoader,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FallbackBannerCard(
+    item: FallbackBannerItem,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .widthIn(max = BANNER_MAX_WIDTH)
+            .fillMaxWidth()
+            .height(46.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (item.logo != null) {
+            AsyncImage(
+                model = item.logo.toCoilModel(),
+                imageLoader = imageLoader,
+                contentDescription = item.title,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(6.dp)),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.description.isNotBlank()) {
+                Text(
+                    text = item.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AdBannerLoadingPreview() {
+    MaterialTheme {
+        AdBannerContainer(
+            bannerState = BannerAdState.LOADING,
+            fallbackItems = emptyList(),
+            rotateIntervalMs = 4_000L,
+            adContent = {},
+        )
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun AdBannerFallbackNoLogoPreview() {
+    MaterialTheme {
+        AdBannerContainer(
+            bannerState = BannerAdState.FAILED,
+            fallbackItems = listOf(
+                FallbackBannerItem(
+                    title = "Mẹo ôn thi GPLX",
+                    description = "Nắm chắc 60 câu điểm liệt để tránh bị đánh trượt oan.",
+                    logo = null,
+                ),
+            ),
+            rotateIntervalMs = 4_000L,
+            adContent = {},
+        )
+    }
+}
