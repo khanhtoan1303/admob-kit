@@ -21,14 +21,14 @@ includeBuild("../admob-kit")
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.2.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.2.1")
 }
 ```
 
 ---
 
 ### Cách 2: Implement qua JitPack (khuyên dùng cho Public repo — không cần token)
-1. Tạo release/tag trên GitHub (ví dụ `v1.2.0`).
+1. Tạo release/tag trên GitHub (ví dụ `v1.2.1`).
 2. Trong `settings.gradle.kts` của app:
 ```kotlin
 dependencyResolutionManagement {
@@ -42,7 +42,7 @@ dependencyResolutionManagement {
 3. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:v1.2.0")
+    implementation("com.github.khanhtoan1303:admob-kit:v1.2.1")
 }
 ```
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.2.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.2.1")
 }
 ```
 
@@ -81,7 +81,7 @@ dependencies {
 2. Do file `.aar` đơn lẻ không tự kéo transitive dependencies, hãy khai báo đủ trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation(files("libs/admob-kit-1.2.0.aar"))
+    implementation(files("libs/admob-kit-1.2.1.aar"))
 
     // Transitive dependencies cần thiết khi dùng .aar trực tiếp
     implementation("com.google.android.gms:play-services-ads:25.4.0")
@@ -179,3 +179,7 @@ AdMobKit.loadAndShowInterstitial(activity) {
 - **Hạn sử dụng cache Interstitial (`interstitialCacheMaxAgeMs`):** mặc định 55 phút theo khuyến nghị của AdMob.
 - **Sửa các điểm edge-case:** dùng `ImageLoader` singleton cho banner fallback (tránh rò rỉ tài nguyên Coil), kiểm tra `isConfigured` ở Interstitial (tránh kẹt `inFlightUnitIds`), bọc `key(activeController)` cho `AndroidView`, đồng nhất padding `BannerSkeleton`, tự tải banner khi bật `setAdsEnabled(true)` lúc runtime, và giãn độ rộng Skeleton/Fallback tới `600.dp` khi dùng `BannerSize.ADAPTIVE`.
 - **Analytics hook (`AdEventsListener`):** theo dõi `onBannerImpression`, `onBannerClicked`, `onBannerFailed`, `onInterstitialShowed`, `onInterstitialClicked`, `onInterstitialFailed`.
+
+### Thay đổi trong v1.2.1
+- Thêm `tintLogo: Boolean = false` trên `FallbackBannerItem` để tự động nhuộm màu `primary` cho các icon vector đơn sắc (trắng/đen) mà không làm biến đổi logo ảnh PNG/SVG nhiều màu.
+- Nâng thời gian chuyển mặc định của Fallback Carousel (`DEFAULT_FALLBACK_ROTATE_MS`) từ `4s` lên `6s` để dễ đọc hơn.
