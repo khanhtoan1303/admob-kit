@@ -15,6 +15,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +72,9 @@ private const val MIN_ROTATE_INTERVAL_MS = 3_000L
  * - Tách biệt nội dung phía trên bằng đường kẻ mảnh + khoảng đệm chống bấm nhầm.
  * - Giữ cố định chiều cao 50dp tránh nhảy layout.
  * - Hiển thị Skeleton loading khi đang tải và carousel thông tin mặc định khi lỗi.
+ *
+ * [widthDp]: với [BannerSize.ADAPTIVE], chiều rộng dùng để tính kích thước banner; mặc định đo theo vùng chứa
+ * thực tế (không phải toàn màn hình), nên đặt trong layout hẹp vẫn đúng.
  */
 @Composable
 fun AdBannerView(
@@ -79,7 +83,31 @@ fun AdBannerView(
     fallbackItems: List<FallbackBannerItem> = AdMobKit.currentConfig.defaultFallbackItems,
     rotateIntervalMs: Long = AdMobKit.currentConfig.fallbackRotateIntervalMs,
     bannerSize: BannerSize = AdMobKit.currentConfig.bannerSize,
+    widthDp: Int? = null,
     controller: BannerAdController? = null,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val measuredWidthDp = widthDp
+            ?: maxWidth.value.takeIf { it.isFinite() && it > 0f }?.toInt()
+        AdBannerContent(
+            adUnitId = adUnitId,
+            fallbackItems = fallbackItems,
+            rotateIntervalMs = rotateIntervalMs,
+            bannerSize = bannerSize,
+            widthDp = measuredWidthDp,
+            controller = controller,
+        )
+    }
+}
+
+@Composable
+private fun AdBannerContent(
+    adUnitId: String,
+    fallbackItems: List<FallbackBannerItem>,
+    rotateIntervalMs: Long,
+    bannerSize: BannerSize,
+    widthDp: Int?,
+    controller: BannerAdController?,
 ) {
     val resolvedUnitId = adUnitId.ifBlank { AdMobKit.currentConfig.defaultBannerAdUnitId }
     val scopedController = LocalBannerAdController.current?.takeIf {
@@ -87,7 +115,7 @@ fun AdBannerView(
     }
     val activeController = controller
         ?: scopedController
-        ?: rememberBannerAdController(adUnitId = resolvedUnitId, bannerSize = bannerSize)
+        ?: rememberBannerAdController(adUnitId = resolvedUnitId, bannerSize = bannerSize, widthDp = widthDp)
 
     val bannerState by activeController.bannerAdState.collectAsStateWithLifecycle()
 
@@ -96,7 +124,6 @@ fun AdBannerView(
         fallbackItems = fallbackItems,
         rotateIntervalMs = rotateIntervalMs,
         bannerHeight = activeController.bannerHeightDp.dp,
-        modifier = modifier,
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),

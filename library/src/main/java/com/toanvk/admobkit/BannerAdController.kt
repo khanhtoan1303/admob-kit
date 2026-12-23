@@ -201,24 +201,27 @@ val LocalBannerAdController = staticCompositionLocalOf<BannerAdController?> { nu
 /**
  * Tạo và tự động đồng bộ vòng đời (`ON_RESUME`, `ON_PAUSE`, `ON_DESTROY`) cho [BannerAdController]
  * theo `Activity` context hiện tại. Controller tự `destroy()` khi rời composition.
+ *
+ * [widthDp]: chiều rộng vùng banner (dp) cho [BannerSize.ADAPTIVE]; mặc định lấy theo chiều rộng màn hình.
  */
 @Composable
 fun rememberBannerAdController(
     adUnitId: String = AdMobKit.currentConfig.defaultBannerAdUnitId,
     bannerSize: BannerSize = AdMobKit.currentConfig.bannerSize,
+    widthDp: Int? = null,
 ): BannerAdController {
     val activity = LocalActivity.current
     val context = activity ?: LocalContext.current
     val resolvedUnitId = adUnitId.ifBlank { AdMobKit.currentConfig.defaultBannerAdUnitId }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val widthDp = LocalConfiguration.current.screenWidthDp
+    val resolvedWidthDp = widthDp ?: LocalConfiguration.current.screenWidthDp
 
-    val controller = remember(context, resolvedUnitId, bannerSize, widthDp) {
+    val controller = remember(context, resolvedUnitId, bannerSize, resolvedWidthDp) {
         BannerAdController(
             context = context,
             adUnitId = resolvedUnitId,
             bannerSize = bannerSize,
-            widthDp = widthDp,
+            widthDp = resolvedWidthDp,
         )
     }
 

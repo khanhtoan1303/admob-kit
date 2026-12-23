@@ -21,14 +21,14 @@ includeBuild("../admob-kit")
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.1")
 }
 ```
 
 ---
 
 ### Cách 2: Implement qua JitPack (khuyên dùng cho Public repo — không cần token)
-1. Tạo release/tag trên GitHub (ví dụ `v1.1.0`).
+1. Tạo release/tag trên GitHub (ví dụ `v1.1.1`).
 2. Trong `settings.gradle.kts` của app:
 ```kotlin
 dependencyResolutionManagement {
@@ -42,7 +42,7 @@ dependencyResolutionManagement {
 3. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:v1.1.0")
+    implementation("com.github.khanhtoan1303:admob-kit:v1.1.1")
 }
 ```
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.1")
 }
 ```
 
@@ -81,7 +81,7 @@ dependencies {
 2. Do file `.aar` đơn lẻ không tự kéo transitive dependencies, hãy khai báo đủ trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation(files("libs/admob-kit-1.1.0.aar"))
+    implementation(files("libs/admob-kit-1.1.1.aar"))
 
     // Transitive dependencies cần thiết khi dùng .aar trực tiếp
     implementation("com.google.android.gms:play-services-ads:25.4.0")
@@ -160,3 +160,10 @@ AdMobKit.loadAndShowInterstitial(activity) {
 
 ### Thay đổi so với 1.0.0 (breaking)
 `AdMobKit.getSharedBannerAdView()` và `AdMobKit.bannerAdState` đã bị xóa; dùng `AdBannerView(...)` hoặc `BannerAdController`.
+
+### Thay đổi trong v1.1.1
+- `AdMobKit.initialize()` an toàn khi gọi nhiều lần / nhiều thread: SDK chỉ khởi tạo một lần, các lần sau chỉ cập nhật config; `onInitialized` luôn chạy trên main thread.
+- `preloadInterstitial` / `loadAndShowInterstitial` chờ SDK khởi tạo xong mới gửi request (timeout vẫn tính từ lúc gọi).
+- Preload Interstitial quản lý riêng theo từng Ad Unit ID (có thể preload nhiều ID song song).
+- `AdBannerView(widthDp = ...)` và `rememberBannerAdController(widthDp = ...)`: Banner adaptive mặc định đo theo chiều rộng vùng chứa thực tế thay vì toàn màn hình.
+- `AdMobKit.markInitialized()` không còn public.
