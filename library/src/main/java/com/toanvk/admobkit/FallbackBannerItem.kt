@@ -21,12 +21,14 @@ sealed interface BannerLogo {
 
 /**
  * Một mục thông tin mặc định hiển thị trong vùng banner khi AdMob tải lỗi / offline.
- * Nếu [logo] là `null`, phần ảnh sẽ được ẩn hoàn toàn để nhường chỗ cho [title] và [description].
+ * - Nếu [logo] là `null`, phần ảnh sẽ được ẩn hoàn toàn để nhường chỗ cho [title] và [description].
+ * - Đặt [tintLogo] = `true` khi [logo] là icon đơn sắc (VD VectorDrawable màu trắng/đen) để nhuộm theo màu `primary`.
  */
 data class FallbackBannerItem(
     val title: String,
     val description: String,
     val logo: BannerLogo? = null,
+    val tintLogo: Boolean = false,
 )
 
 internal fun nextCarouselIndex(currentIndex: Int, itemCount: Int): Int {

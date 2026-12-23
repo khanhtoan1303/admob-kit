@@ -67,7 +67,7 @@ data class AdKitConfig(
 ) {
     companion object {
         const val DEFAULT_FREQUENCY_CAP_MS = 5 * 60 * 1000L
-        const val DEFAULT_FALLBACK_ROTATE_MS = 4_000L
+        const val DEFAULT_FALLBACK_ROTATE_MS = 6_000L
         const val DEFAULT_INTERSTITIAL_TIMEOUT_MS = 4_000L
         const val DEFAULT_INTERSTITIAL_CACHE_MAX_AGE_MS = 55 * 60 * 1000L
         const val DEFAULT_BANNER_RETRY_DELAY_MS = 30_000L
