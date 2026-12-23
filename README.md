@@ -21,14 +21,14 @@ includeBuild("../admob-kit")
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.0.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.0")
 }
 ```
 
 ---
 
 ### Cách 2: Implement qua JitPack (khuyên dùng cho Public repo — không cần token)
-1. Tạo release/tag trên GitHub (ví dụ `v1.0.0` hoặc `1.0.0`).
+1. Tạo release/tag trên GitHub (ví dụ `v1.1.0`).
 2. Trong `settings.gradle.kts` của app:
 ```kotlin
 dependencyResolutionManagement {
@@ -42,7 +42,7 @@ dependencyResolutionManagement {
 3. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:v1.0.0")
+    implementation("com.github.khanhtoan1303:admob-kit:v1.1.0")
 }
 ```
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.0.0")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.0")
 }
 ```
 
@@ -81,13 +81,14 @@ dependencies {
 2. Do file `.aar` đơn lẻ không tự kéo transitive dependencies, hãy khai báo đủ trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation(files("libs/admob-kit-1.0.0.aar"))
+    implementation(files("libs/admob-kit-1.1.0.aar"))
 
     // Transitive dependencies cần thiết khi dùng .aar trực tiếp
     implementation("com.google.android.gms:play-services-ads:25.4.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-svg:2.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
 }
 ```
@@ -139,3 +140,23 @@ AdMobKit.loadAndShowInterstitial(activity) {
     // Callback chạy sau khi đóng quảng cáo hoặc bỏ qua do frequency cap / lỗi
 }
 ```
+
+---
+
+## Vòng đời, kích thước & độ bền (từ v1.1.0)
+
+- **Banner theo vòng đời Activity:** mỗi `BannerAdController` tạo `AdView` bằng Activity context, tự `resume()` / `pause()` / `destroy()`, tự hủy khi rời composition.
+  App Single-Activity có thể tạo 1 controller ở `MainActivity` rồi `CompositionLocalProvider(LocalBannerAdController provides controller)` để chuyển tab không tải lại banner:
+  ```kotlin
+  val controller = rememberBannerAdController(adUnitId = AdConfig.BANNER)
+  CompositionLocalProvider(LocalBannerAdController provides controller) { /* UI */ }
+  ```
+  App nhiều Activity: chỉ cần gọi `AdBannerView(...)` ở mỗi màn, mỗi màn tự có controller riêng.
+- **Kích thước:** `AdKitConfig(bannerSize = BannerSize.STANDARD)` (320×50, mặc định) hoặc `BannerSize.ADAPTIVE` (tràn ngang). Vùng banner luôn giữ chiều cao cố định để tránh nhảy layout.
+- **Tự retry khi lỗi:** `bannerRetryDelayMs` (mặc định 30s, `0` = tắt) và `bannerMaxRetries` (mặc định 3). Gọi tay bằng `controller.reload()`.
+- **Interstitial:** load bằng `applicationContext`, có timeout `interstitialLoadTimeoutMs` (mặc định 4s), bỏ qua nếu Activity đã đóng, quảng cáo về trễ sẽ được cache cho lần sau.
+- **Quên `AdMobKit.initialize()`:** banner chuyển sang fallback thay vì Skeleton vô hạn (có log cảnh báo).
+- **Lưu ý:** hai màn cùng hiện banner dùng chung 1 controller (lúc animation chuyển màn) thì màn cũ có thể trống banner trong chốc lát.
+
+### Thay đổi so với 1.0.0 (breaking)
+`AdMobKit.getSharedBannerAdView()` và `AdMobKit.bannerAdState` đã bị xóa; dùng `AdBannerView(...)` hoặc `BannerAdController`.

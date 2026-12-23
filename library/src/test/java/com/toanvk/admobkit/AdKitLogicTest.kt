@@ -49,4 +49,22 @@ class AdKitLogicTest {
         assertFalse(shouldSkipByFrequencyCap(lastShownTimeMs = 100_000L, nowMs = 100_000L + cap, frequencyCapMs = cap))
         assertFalse(shouldSkipByFrequencyCap(lastShownTimeMs = 100_000L, nowMs = 110_000L, frequencyCapMs = 0L))
     }
+
+    @Test
+    fun `shouldRetryBanner respects max retries and disabled delay`() {
+        assertTrue(shouldRetryBanner(retryCount = 0, maxRetries = 3, retryDelayMs = 30_000L))
+        assertTrue(shouldRetryBanner(retryCount = 2, maxRetries = 3, retryDelayMs = 30_000L))
+        assertFalse(shouldRetryBanner(retryCount = 3, maxRetries = 3, retryDelayMs = 30_000L))
+        assertFalse(shouldRetryBanner(retryCount = 0, maxRetries = 3, retryDelayMs = 0L))
+        assertFalse(shouldRetryBanner(retryCount = 0, maxRetries = 0, retryDelayMs = 30_000L))
+    }
+
+    @Test
+    fun `AdKitConfig defaults are safe for shared use`() {
+        val cfg = AdKitConfig()
+        assertEquals(BannerSize.STANDARD, cfg.bannerSize)
+        assertTrue(cfg.interstitialLoadTimeoutMs > 0L)
+        assertTrue(cfg.bannerMaxRetries > 0)
+        assertTrue(cfg.defaultFallbackItems.isEmpty())
+    }
 }

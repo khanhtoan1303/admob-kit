@@ -5,10 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.google.android.gms.ads.AdError
-import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.AdSize
-import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.AgeRestrictedTreatment
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
@@ -23,24 +20,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Trung tâm quản lý quảng cáo AdMob (Banner singleton + Interstitial frequency-capped).
+ * Singleton quản lý cấu hình động, khởi tạo AdMob SDK và Interstitial Ad.
+ * Banner AdView được quản lý theo vòng đời Activity/Composable thông qua [BannerAdController].
  */
 object AdMobKit {
 
     @Volatile
-    private var isInitialized = false
-
-    @Volatile
     private var config = AdKitConfig()
 
-    private var sharedBannerAdView: AdView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _bannerAdState = MutableStateFlow(BannerAdState.LOADING)
-    val bannerAdState: StateFlow<BannerAdState> = _bannerAdState.asStateFlow()
+    private val _isInitialized = MutableStateFlow(false)
+    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
+
+    /** `true` sau khi [initialize] được gọi; dùng để phát hiện quên cấu hình trong Application. */
+    @Volatile
+    var isConfigured: Boolean = false
+        private set
 
     private var lastInterstitialShownTime = 0L
     private var preloadedInterstitial: InterstitialAd? = null
@@ -60,6 +60,7 @@ object AdMobKit {
         onInitialized: (() -> Unit)? = null,
     ) {
         this.config = config
+        isConfigured = true
         applyRequestConfiguration(config)
 
         val appContext = context.applicationContext
@@ -73,8 +74,7 @@ object AdMobKit {
     }
 
     /**
-     * Chỉ cập nhật cấu hình mà không khởi chạy lại `MobileAds.initialize()`
-     * (tiện khi muốn cập nhật fallback hoặc frequency cap sau khi app đã chạy).
+     * Cập nhật cấu hình động mà không khởi chạy lại `MobileAds.initialize()`.
      */
     fun updateConfig(config: AdKitConfig) {
         this.config = config
@@ -82,63 +82,12 @@ object AdMobKit {
     }
 
     /**
-     * Đánh dấu SDK đã khởi xong và kích hoạt load banner đang chờ nếu có.
+     * Đánh dấu SDK đã khởi tạo xong để các [BannerAdController] đang chờ bắt đầu tải quảng cáo.
      */
     fun markInitialized() {
-        isInitialized = true
         mainHandler.post {
-            sharedBannerAdView?.let { adView ->
-                _bannerAdState.value = BannerAdState.LOADING
-                adView.loadAd(AdRequest.Builder().build())
-                log("AdMob ready — loading deferred banner ad.")
-            }
+            _isInitialized.value = true
         }
-    }
-
-    /**
-     * Lấy đối tượng `AdView` (`320×50 BANNER`) dùng chung xuyên suốt các màn hình.
-     */
-    fun getSharedBannerAdView(
-        context: Context,
-        adUnitId: String = config.defaultBannerAdUnitId,
-    ): AdView {
-        val currentBanner = sharedBannerAdView
-        if (currentBanner != null) return currentBanner
-
-        val resolvedUnitId = adUnitId.ifBlank { config.defaultBannerAdUnitId }
-        if (resolvedUnitId.isBlank()) {
-            log("Banner adUnitId is blank — switching to fallback state.")
-            _bannerAdState.value = BannerAdState.FAILED
-        } else {
-            _bannerAdState.value = BannerAdState.LOADING
-        }
-
-        val newBanner = AdView(context.applicationContext).apply {
-            setAdSize(AdSize.BANNER)
-            if (resolvedUnitId.isNotBlank()) {
-                this.adUnitId = resolvedUnitId
-            }
-            adListener = object : AdListener() {
-                override fun onAdLoaded() {
-                    _bannerAdState.value = BannerAdState.LOADED
-                    log("Banner ad loaded.")
-                }
-
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    _bannerAdState.value = BannerAdState.FAILED
-                    log("Banner ad failed to load: ${error.message}")
-                }
-            }
-            if (resolvedUnitId.isNotBlank()) {
-                if (isInitialized) {
-                    loadAd(AdRequest.Builder().build())
-                } else {
-                    log("AdMob not yet initialized — banner will load after init.")
-                }
-            }
-        }
-        sharedBannerAdView = newBanner
-        return newBanner
     }
 
     /** Preload Interstitial để hiển thị nhanh khi chuyển màn hình. */
@@ -146,13 +95,15 @@ object AdMobKit {
         activity: Activity,
         adUnitId: String = config.defaultInterstitialAdUnitId,
     ) {
+        if (!activity.isUsableForAds()) return
+
         val resolvedUnitId = adUnitId.ifBlank { config.defaultInterstitialAdUnitId }
         if (resolvedUnitId.isBlank()) return
         if (isPreloading || (preloadedInterstitial != null && preloadedAdUnitId == resolvedUnitId)) return
 
         isPreloading = true
         InterstitialAd.load(
-            activity,
+            activity.applicationContext,
             resolvedUnitId,
             AdRequest.Builder().build(),
             object : InterstitialAdLoadCallback() {
@@ -174,14 +125,19 @@ object AdMobKit {
     }
 
     /**
-     * Hiển thị Interstitial (ưu tiên bản đã preload) kèm kiểm soát frequency cap.
-     * [onDismissed] luôn được gọi sau khi đóng quảng cáo hoặc bỏ qua/lỗi.
+     * Hiển thị Interstitial (ưu tiên bản đã preload) kèm kiểm soát frequency cap và trạng thái [Activity].
+     * [onDismissed] luôn được gọi sau khi đóng quảng cáo, bỏ qua hoặc lỗi.
      */
     fun loadAndShowInterstitial(
         activity: Activity,
         adUnitId: String = config.defaultInterstitialAdUnitId,
         onDismissed: () -> Unit,
     ) {
+        if (!activity.isUsableForAds()) {
+            onDismissed()
+            return
+        }
+
         val resolvedUnitId = adUnitId.ifBlank { config.defaultInterstitialAdUnitId }
         if (resolvedUnitId.isBlank()) {
             onDismissed()
@@ -205,23 +161,51 @@ object AdMobKit {
         }
 
         log("No preloaded interstitial — loading dynamically.")
+        val finished = AtomicBoolean(false)
+        val finishOnce: () -> Unit = {
+            if (finished.compareAndSet(false, true)) onDismissed()
+        }
+        val timeoutMs = config.interstitialLoadTimeoutMs
+        val timeoutRunnable = Runnable {
+            if (finished.compareAndSet(false, true)) {
+                log("Interstitial load timed out — skipping.")
+                onDismissed()
+            }
+        }
+        if (timeoutMs > 0L) mainHandler.postDelayed(timeoutRunnable, timeoutMs)
+
         InterstitialAd.load(
-            activity,
+            activity.applicationContext,
             resolvedUnitId,
             AdRequest.Builder().build(),
             object : InterstitialAdLoadCallback() {
                 override fun onAdLoaded(interstitialAd: InterstitialAd) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (finished.get() || !activity.isUsableForAds()) {
+                        // Đã quá hạn hoặc Activity đã đóng: giữ lại để dùng lần sau thay vì hiển thị trễ
+                        log("Interstitial loaded late/after activity finished — caching for later.")
+                        preloadedInterstitial = interstitialAd
+                        preloadedAdUnitId = resolvedUnitId
+                        finishOnce()
+                        return
+                    }
                     log("Interstitial loaded dynamically.")
+                    finished.set(true)
                     interstitialAd.fullScreenContentCallback = buildCallback(onDismissed)
                     interstitialAd.show(activity)
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    mainHandler.removeCallbacks(timeoutRunnable)
                     log("Interstitial load failed: ${error.message}")
-                    onDismissed()
+                    finishOnce()
                 }
             },
         )
+    }
+
+    internal fun log(message: String) {
+        config.logger?.invoke(message)
     }
 
     private fun applyRequestConfiguration(cfg: AdKitConfig) {
@@ -251,11 +235,9 @@ object AdMobKit {
             log("Interstitial showed fullscreen.")
         }
     }
-
-    private fun log(message: String) {
-        config.logger?.invoke(message)
-    }
 }
+
+private fun Activity.isUsableForAds(): Boolean = !isFinishing && !isDestroyed
 
 internal fun shouldSkipByFrequencyCap(
     lastShownTimeMs: Long,

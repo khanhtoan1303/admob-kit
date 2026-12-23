@@ -3,6 +3,7 @@ agp = "9.2.1"
 kotlin = "2.2.21"
 coreKtx = "1.18.0"
 lifecycleRuntimeCompose = "2.10.0"
+activityCompose = "1.13.0"
 coroutines = "1.10.2"
 composeBom = "2026.05.01"
 coil = "2.7.0"
@@ -12,6 +13,7 @@ junit = "4.13.2"
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycleRuntimeCompose" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 

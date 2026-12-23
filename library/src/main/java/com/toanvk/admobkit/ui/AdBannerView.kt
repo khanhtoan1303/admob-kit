@@ -43,6 +43,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,9 +51,13 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.SvgDecoder
 import com.toanvk.admobkit.AdMobKit
+import com.toanvk.admobkit.BannerAdController
 import com.toanvk.admobkit.BannerAdState
+import com.toanvk.admobkit.BannerSize
 import com.toanvk.admobkit.FallbackBannerItem
+import com.toanvk.admobkit.LocalBannerAdController
 import com.toanvk.admobkit.nextCarouselIndex
+import com.toanvk.admobkit.rememberBannerAdController
 import com.toanvk.admobkit.toCoilModel
 import kotlinx.coroutines.delay
 
@@ -61,11 +66,11 @@ private val BANNER_MAX_WIDTH = 320.dp
 private const val MIN_ROTATE_INTERVAL_MS = 3_000L
 
 /**
- * Banner quảng cáo AdMob chuẩn 320×50 dùng chung xuyên suốt ứng dụng:
+ * Banner quảng cáo AdMob chuẩn 320×50 dùng trong Compose:
+ * - Quản lý vòng đời `AdView` (`resume`, `pause`, `destroy`) qua [BannerAdController] gắn với Activity.
  * - Tách biệt nội dung phía trên bằng đường kẻ mảnh + khoảng đệm chống bấm nhầm.
  * - Giữ cố định chiều cao 50dp tránh nhảy layout.
- * - Hiển thị Skeleton loading khi đang tải.
- * - Hiển thị carousel thông tin mặc định (tự đổi sau mỗi [rotateIntervalMs], quay vòng) khi lỗi.
+ * - Hiển thị Skeleton loading khi đang tải và carousel thông tin mặc định khi lỗi.
  */
 @Composable
 fun AdBannerView(
@@ -73,29 +78,43 @@ fun AdBannerView(
     adUnitId: String = AdMobKit.currentConfig.defaultBannerAdUnitId,
     fallbackItems: List<FallbackBannerItem> = AdMobKit.currentConfig.defaultFallbackItems,
     rotateIntervalMs: Long = AdMobKit.currentConfig.fallbackRotateIntervalMs,
+    bannerSize: BannerSize = AdMobKit.currentConfig.bannerSize,
+    controller: BannerAdController? = null,
 ) {
-    val bannerState by AdMobKit.bannerAdState.collectAsStateWithLifecycle()
+    val resolvedUnitId = adUnitId.ifBlank { AdMobKit.currentConfig.defaultBannerAdUnitId }
+    val scopedController = LocalBannerAdController.current?.takeIf {
+        it.resolvedAdUnitId == resolvedUnitId && it.bannerSize == bannerSize
+    }
+    val activeController = controller
+        ?: scopedController
+        ?: rememberBannerAdController(adUnitId = resolvedUnitId, bannerSize = bannerSize)
+
+    val bannerState by activeController.bannerAdState.collectAsStateWithLifecycle()
 
     AdBannerContainer(
         bannerState = bannerState,
         fallbackItems = fallbackItems,
         rotateIntervalMs = rotateIntervalMs,
+        bannerHeight = activeController.bannerHeightDp.dp,
         modifier = modifier,
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                val adView = AdMobKit.getSharedBannerAdView(context, adUnitId)
-
-                // Gỡ AdView khỏi parent cũ khi chuyển tab/màn hình để giữ singleton không tải lại
-                (adView.parent as? ViewGroup)?.removeView(adView)
-
                 FrameLayout(context).apply {
-                    addView(adView)
+                    activeController.getAdView()?.let { adView ->
+                        (adView.parent as? ViewGroup)?.removeView(adView)
+                        addView(adView)
+                    }
                 }
             },
-            update = { _ ->
-                // Không gọi loadAd() khi recompose
+            update = { container ->
+                val adView = activeController.getAdView()
+                if (adView != null && adView.parent !== container) {
+                    (adView.parent as? ViewGroup)?.removeView(adView)
+                    container.removeAllViews()
+                    container.addView(adView)
+                }
             },
         )
     }
@@ -107,6 +126,7 @@ internal fun AdBannerContainer(
     fallbackItems: List<FallbackBannerItem>,
     rotateIntervalMs: Long,
     modifier: Modifier = Modifier,
+    bannerHeight: Dp = BANNER_HEIGHT,
     adContent: @Composable () -> Unit,
 ) {
     Column(
@@ -120,7 +140,7 @@ internal fun AdBannerContainer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(BANNER_HEIGHT),
+                .height(bannerHeight),
             contentAlignment = Alignment.Center,
         ) {
             adContent()
