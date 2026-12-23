@@ -1,5 +1,6 @@
 package com.toanvk.admobkit.ui
 
+import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,9 +64,27 @@ import com.toanvk.admobkit.rememberBannerAdController
 import com.toanvk.admobkit.toCoilModel
 import kotlinx.coroutines.delay
 
-private val BANNER_HEIGHT = 50.dp
-private val BANNER_MAX_WIDTH = 320.dp
+private val STANDARD_BANNER_HEIGHT = 50.dp
+private val STANDARD_BANNER_MAX_WIDTH = 320.dp
+private val ADAPTIVE_BANNER_MAX_WIDTH = 600.dp
 private const val MIN_ROTATE_INTERVAL_MS = 3_000L
+
+/**
+ * Giữ một [ImageLoader] dùng chung cho banner fallback để tránh tạo mới và rò rỉ thread pool/cache
+ * mỗi lần Carousel vào lại composition.
+ */
+private object FallbackImageLoader {
+    @Volatile
+    private var instance: ImageLoader? = null
+
+    fun get(context: Context): ImageLoader =
+        instance ?: synchronized(this) {
+            instance ?: ImageLoader.Builder(context.applicationContext)
+                .components { add(SvgDecoder.Factory()) }
+                .build()
+                .also { instance = it }
+        }
+}
 
 /**
  * Banner quảng cáo AdMob chuẩn 320×50 dùng trong Compose:
@@ -86,6 +106,9 @@ fun AdBannerView(
     widthDp: Int? = null,
     controller: BannerAdController? = null,
 ) {
+    val adsEnabled by AdMobKit.adsEnabled.collectAsStateWithLifecycle()
+    if (!adsEnabled) return
+
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val measuredWidthDp = widthDp
             ?: maxWidth.value.takeIf { it.isFinite() && it > 0f }?.toInt()
@@ -118,32 +141,40 @@ private fun AdBannerContent(
         ?: rememberBannerAdController(adUnitId = resolvedUnitId, bannerSize = bannerSize, widthDp = widthDp)
 
     val bannerState by activeController.bannerAdState.collectAsStateWithLifecycle()
+    val contentMaxWidth = if (activeController.bannerSize == BannerSize.ADAPTIVE) {
+        ADAPTIVE_BANNER_MAX_WIDTH
+    } else {
+        STANDARD_BANNER_MAX_WIDTH
+    }
 
     AdBannerContainer(
         bannerState = bannerState,
         fallbackItems = fallbackItems,
         rotateIntervalMs = rotateIntervalMs,
         bannerHeight = activeController.bannerHeightDp.dp,
+        contentMaxWidth = contentMaxWidth,
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                FrameLayout(context).apply {
-                    activeController.getAdView()?.let { adView ->
-                        (adView.parent as? ViewGroup)?.removeView(adView)
-                        addView(adView)
+        key(activeController) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context ->
+                    FrameLayout(context).apply {
+                        activeController.getAdView()?.let { adView ->
+                            (adView.parent as? ViewGroup)?.removeView(adView)
+                            addView(adView)
+                        }
                     }
-                }
-            },
-            update = { container ->
-                val adView = activeController.getAdView()
-                if (adView != null && adView.parent !== container) {
-                    (adView.parent as? ViewGroup)?.removeView(adView)
-                    container.removeAllViews()
-                    container.addView(adView)
-                }
-            },
-        )
+                },
+                update = { container ->
+                    val adView = activeController.getAdView()
+                    if (adView != null && adView.parent !== container) {
+                        (adView.parent as? ViewGroup)?.removeView(adView)
+                        container.removeAllViews()
+                        container.addView(adView)
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -153,7 +184,8 @@ internal fun AdBannerContainer(
     fallbackItems: List<FallbackBannerItem>,
     rotateIntervalMs: Long,
     modifier: Modifier = Modifier,
-    bannerHeight: Dp = BANNER_HEIGHT,
+    bannerHeight: Dp = STANDARD_BANNER_HEIGHT,
+    contentMaxWidth: Dp = STANDARD_BANNER_MAX_WIDTH,
     adContent: @Composable () -> Unit,
 ) {
     Column(
@@ -173,10 +205,11 @@ internal fun AdBannerContainer(
             adContent()
 
             when (bannerState) {
-                BannerAdState.LOADING -> BannerSkeleton()
+                BannerAdState.LOADING -> BannerSkeleton(contentMaxWidth = contentMaxWidth)
                 BannerAdState.FAILED -> BannerFallbackCarousel(
                     items = fallbackItems,
                     rotateIntervalMs = rotateIntervalMs,
+                    contentMaxWidth = contentMaxWidth,
                 )
                 BannerAdState.LOADED -> Unit
             }
@@ -187,7 +220,10 @@ internal fun AdBannerContainer(
 }
 
 @Composable
-private fun BannerSkeleton(modifier: Modifier = Modifier) {
+private fun BannerSkeleton(
+    contentMaxWidth: Dp,
+    modifier: Modifier = Modifier,
+) {
     val transition = rememberInfiniteTransition(label = "adkit_banner_skeleton")
     val shimmerProgress by transition.animateFloat(
         initialValue = 0f,
@@ -216,7 +252,7 @@ private fun BannerSkeleton(modifier: Modifier = Modifier) {
     ) {
         Box(
             modifier = Modifier
-                .widthIn(max = BANNER_MAX_WIDTH)
+                .widthIn(max = contentMaxWidth)
                 .fillMaxWidth()
                 .height(44.dp)
                 .clip(RoundedCornerShape(8.dp))
@@ -229,6 +265,7 @@ private fun BannerSkeleton(modifier: Modifier = Modifier) {
 private fun BannerFallbackCarousel(
     items: List<FallbackBannerItem>,
     rotateIntervalMs: Long,
+    contentMaxWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) {
@@ -254,11 +291,7 @@ private fun BannerFallbackCarousel(
     }
 
     val context = LocalContext.current
-    val svgImageLoader = remember(context) {
-        ImageLoader.Builder(context.applicationContext)
-            .components { add(SvgDecoder.Factory()) }
-            .build()
-    }
+    val svgImageLoader = remember(context) { FallbackImageLoader.get(context) }
 
     val currentItem = items[currentIndex.coerceIn(0, items.lastIndex)]
 
@@ -279,6 +312,7 @@ private fun BannerFallbackCarousel(
             FallbackBannerCard(
                 item = item,
                 imageLoader = svgImageLoader,
+                contentMaxWidth = contentMaxWidth,
             )
         }
     }
@@ -288,11 +322,12 @@ private fun BannerFallbackCarousel(
 private fun FallbackBannerCard(
     item: FallbackBannerItem,
     imageLoader: ImageLoader,
+    contentMaxWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
-            .widthIn(max = BANNER_MAX_WIDTH)
+            .widthIn(max = contentMaxWidth)
             .fillMaxWidth()
             .height(46.dp)
             .clip(RoundedCornerShape(8.dp))

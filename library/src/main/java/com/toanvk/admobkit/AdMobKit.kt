@@ -49,6 +49,10 @@ object AdMobKit {
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+    private val _adsEnabled = MutableStateFlow(true)
+    /** Trạng thái bật/tắt quảng cáo toàn cục (hỗ trợ gói Remove Ads / Remote Config). */
+    val adsEnabled: StateFlow<Boolean> = _adsEnabled.asStateFlow()
+
     /** `true` sau khi [initialize] được gọi; dùng để phát hiện quên cấu hình trong Application. */
     @Volatile
     var isConfigured: Boolean = false
@@ -56,9 +60,15 @@ object AdMobKit {
 
     // Trạng thái Interstitial chỉ được truy cập trên main thread (các hàm public đều @MainThread).
     private var lastInterstitialShownTime = 0L
-    private val preloadedInterstitials = mutableMapOf<String, InterstitialAd>()
+    private var isShowingInterstitial = false
+    private val preloadedInterstitials = mutableMapOf<String, CachedInterstitial>()
     private val inFlightUnitIds = mutableSetOf<String>()
     private val pendingShowWaiters = mutableMapOf<String, MutableList<PendingInterstitialShow>>()
+
+    private data class CachedInterstitial(
+        val ad: InterstitialAd,
+        val loadedAtMs: Long,
+    )
 
     private class PendingInterstitialShow(
         val activityRef: WeakReference<Activity>,
@@ -83,6 +93,7 @@ object AdMobKit {
         onInitialized: (() -> Unit)? = null,
     ) {
         this.config = config
+        _adsEnabled.value = config.adsEnabled
         isConfigured = true
         applyRequestConfiguration(config)
 
@@ -117,7 +128,19 @@ object AdMobKit {
      */
     fun updateConfig(config: AdKitConfig) {
         this.config = config
+        _adsEnabled.value = config.adsEnabled
         applyRequestConfiguration(config)
+    }
+
+    /**
+     * Bật/tắt toàn bộ quảng cáo lúc runtime (ví dụ khi người dùng mua gói Remove Ads hoặc theo Remote Config).
+     */
+    fun setAdsEnabled(enabled: Boolean) {
+        config = config.copy(adsEnabled = enabled)
+        _adsEnabled.value = enabled
+        if (!enabled) {
+            preloadedInterstitials.clear()
+        }
     }
 
     private fun markInitialized() {
@@ -148,11 +171,24 @@ object AdMobKit {
         activity: Activity,
         adUnitId: String = config.defaultInterstitialAdUnitId,
     ) {
-        if (!activity.isUsableForAds()) return
+        if (!isConfigured) {
+            log("AdMobKit.initialize() was not called — skipping preloadInterstitial.")
+            return
+        }
+        if (!_adsEnabled.value || !activity.isUsableForAds()) return
 
         val resolvedUnitId = adUnitId.ifBlank { config.defaultInterstitialAdUnitId }
         if (resolvedUnitId.isBlank()) return
-        if (preloadedInterstitials.containsKey(resolvedUnitId) || !inFlightUnitIds.add(resolvedUnitId)) return
+
+        val existing = preloadedInterstitials[resolvedUnitId]
+        if (existing != null) {
+            if (!isInterstitialCacheExpired(existing.loadedAtMs, System.currentTimeMillis(), config.interstitialCacheMaxAgeMs)) {
+                return
+            }
+            preloadedInterstitials.remove(resolvedUnitId)
+        }
+
+        if (!inFlightUnitIds.add(resolvedUnitId)) return
 
         startInterstitialRequest(
             appContext = activity.applicationContext,
@@ -161,9 +197,14 @@ object AdMobKit {
     }
 
     /**
-     * Hiển thị Interstitial (ưu tiên bản đã preload hoặc ghép vào request đang tải của cùng Ad Unit ID)
-     * kèm kiểm soát frequency cap và trạng thái [Activity].
-     * [onDismissed] luôn được gọi đúng một lần sau khi đóng quảng cáo, bỏ qua, timeout hoặc lỗi.
+     * Hiển thị Interstitial (ưu tiên bản đã preload còn hạn hoặc ghép vào request đang tải của cùng Ad Unit ID)
+     * kèm kiểm soát frequency cap, khóa hiển thị toàn cục và trạng thái [Activity].
+     *
+     * - **Khóa hiển thị toàn cục:** chỉ một Interstitial được hiển thị tại một thời điểm trên toàn app.
+     *   Nếu một quảng cáo toàn màn hình khác đang hiển thị, lệnh gọi này sẽ bỏ qua và gọi [onDismissed] ngay.
+     * - **Nhiều caller chờ cùng Ad Unit ID:** khi request hoàn tất, chỉ caller hợp lệ đầu tiên được hiển thị
+     *   quảng cáo; các caller còn lại sẽ nhận [onDismissed] ngay mà không hiển thị thêm quảng cáo.
+     * - [onDismissed] luôn được gọi đúng một lần sau khi đóng quảng cáo, bỏ qua, timeout hoặc lỗi.
      */
     @MainThread
     fun loadAndShowInterstitial(
@@ -171,7 +212,17 @@ object AdMobKit {
         adUnitId: String = config.defaultInterstitialAdUnitId,
         onDismissed: () -> Unit,
     ) {
-        if (!activity.isUsableForAds()) {
+        if (!isConfigured) {
+            log("AdMobKit.initialize() was not called — skipping interstitial.")
+            onDismissed()
+            return
+        }
+        if (!_adsEnabled.value || !activity.isUsableForAds()) {
+            onDismissed()
+            return
+        }
+        if (isShowingInterstitial) {
+            log("Interstitial skipped — another interstitial is currently showing.")
             onDismissed()
             return
         }
@@ -182,7 +233,8 @@ object AdMobKit {
             return
         }
 
-        if (shouldSkipByFrequencyCap(lastInterstitialShownTime, System.currentTimeMillis(), config.interstitialFrequencyCapMs)) {
+        val nowMs = System.currentTimeMillis()
+        if (shouldSkipByFrequencyCap(lastInterstitialShownTime, nowMs, config.interstitialFrequencyCapMs)) {
             log("Interstitial skipped — frequency cap.")
             onDismissed()
             return
@@ -190,10 +242,12 @@ object AdMobKit {
 
         val cached = preloadedInterstitials.remove(resolvedUnitId)
         if (cached != null) {
-            log("Showing preloaded interstitial.")
-            cached.fullScreenContentCallback = buildCallback(onDismissed)
-            cached.show(activity)
-            return
+            if (!isInterstitialCacheExpired(cached.loadedAtMs, nowMs, config.interstitialCacheMaxAgeMs)) {
+                log("Showing preloaded interstitial.")
+                showInterstitial(cached.ad, resolvedUnitId, activity, onDismissed)
+                return
+            }
+            log("Cached interstitial expired ($resolvedUnitId) — reloading.")
         }
 
         val finished = AtomicBoolean(false)
@@ -243,31 +297,37 @@ object AdMobKit {
                 object : InterstitialAdLoadCallback() {
                     override fun onAdLoaded(ad: InterstitialAd) {
                         inFlightUnitIds.remove(unitId)
+                        val loadedAtMs = System.currentTimeMillis()
                         val waiters = pendingShowWaiters.remove(unitId).orEmpty()
                         var adConsumed = false
 
                         for (waiter in waiters) {
                             mainHandler.removeCallbacks(waiter.timeoutRunnable)
                             val targetActivity = waiter.activityRef.get()
-                            if (!adConsumed && targetActivity?.isUsableForAds() == true && waiter.finished.compareAndSet(false, true)) {
+                            val canShow = !adConsumed &&
+                                !isShowingInterstitial &&
+                                _adsEnabled.value &&
+                                targetActivity?.isUsableForAds() == true
+
+                            if (canShow && waiter.finished.compareAndSet(false, true)) {
                                 adConsumed = true
                                 log("Showing loaded interstitial ($unitId).")
-                                ad.fullScreenContentCallback = buildCallback(waiter.onDismissed)
-                                ad.show(targetActivity)
+                                showInterstitial(ad, unitId, targetActivity!!, waiter.onDismissed)
                             } else if (waiter.finished.compareAndSet(false, true)) {
                                 waiter.onDismissed()
                             }
                         }
 
-                        if (!adConsumed) {
+                        if (!adConsumed && _adsEnabled.value) {
                             log("Interstitial preloaded ($unitId).")
-                            preloadedInterstitials[unitId] = ad
+                            preloadedInterstitials[unitId] = CachedInterstitial(ad, loadedAtMs)
                         }
                     }
 
                     override fun onAdFailedToLoad(error: LoadAdError) {
                         inFlightUnitIds.remove(unitId)
                         log("Interstitial load failed ($unitId): ${error.message}")
+                        config.eventsListener?.onInterstitialFailed(unitId, error.code, error.message)
                         val waiters = pendingShowWaiters.remove(unitId).orEmpty()
                         for (waiter in waiters) {
                             mainHandler.removeCallbacks(waiter.timeoutRunnable)
@@ -279,6 +339,17 @@ object AdMobKit {
                 },
             )
         }
+    }
+
+    private fun showInterstitial(
+        ad: InterstitialAd,
+        unitId: String,
+        activity: Activity,
+        onDismissed: () -> Unit,
+    ) {
+        isShowingInterstitial = true
+        ad.fullScreenContentCallback = buildCallback(unitId, onDismissed)
+        ad.show(activity)
     }
 
     internal fun log(message: String) {
@@ -296,20 +367,28 @@ object AdMobKit {
         MobileAds.setRequestConfiguration(builder.build())
     }
 
-    private fun buildCallback(onDismissed: () -> Unit) = object : FullScreenContentCallback() {
+    private fun buildCallback(unitId: String, onDismissed: () -> Unit) = object : FullScreenContentCallback() {
         override fun onAdDismissedFullScreenContent() {
             log("Interstitial dismissed.")
+            isShowingInterstitial = false
             onDismissed()
         }
 
         override fun onAdFailedToShowFullScreenContent(error: AdError) {
             log("Interstitial failed to show: ${error.message}")
+            isShowingInterstitial = false
+            config.eventsListener?.onInterstitialFailed(unitId, error.code, error.message)
             onDismissed()
         }
 
         override fun onAdShowedFullScreenContent() {
             log("Interstitial showed fullscreen.")
             lastInterstitialShownTime = System.currentTimeMillis()
+            config.eventsListener?.onInterstitialShowed(unitId)
+        }
+
+        override fun onAdClicked() {
+            config.eventsListener?.onInterstitialClicked(unitId)
         }
     }
 }
@@ -323,6 +402,15 @@ internal fun shouldSkipByFrequencyCap(
 ): Boolean {
     if (lastShownTimeMs <= 0L || frequencyCapMs <= 0L) return false
     return (nowMs - lastShownTimeMs) < frequencyCapMs
+}
+
+internal fun isInterstitialCacheExpired(
+    loadedAtMs: Long,
+    nowMs: Long,
+    maxAgeMs: Long,
+): Boolean {
+    if (maxAgeMs <= 0L) return false
+    return (nowMs - loadedAtMs) >= maxAgeMs
 }
 
 private fun AdContentRating.toSdkValue(): String = when (this) {

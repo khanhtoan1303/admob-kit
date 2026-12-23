@@ -21,14 +21,14 @@ includeBuild("../admob-kit")
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.2")
+    implementation("com.github.khanhtoan1303:admob-kit:1.2.0")
 }
 ```
 
 ---
 
 ### Cách 2: Implement qua JitPack (khuyên dùng cho Public repo — không cần token)
-1. Tạo release/tag trên GitHub (ví dụ `v1.1.2`).
+1. Tạo release/tag trên GitHub (ví dụ `v1.2.0`).
 2. Trong `settings.gradle.kts` của app:
 ```kotlin
 dependencyResolutionManagement {
@@ -42,7 +42,7 @@ dependencyResolutionManagement {
 3. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:v1.1.2")
+    implementation("com.github.khanhtoan1303:admob-kit:v1.2.0")
 }
 ```
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.2")
+    implementation("com.github.khanhtoan1303:admob-kit:1.2.0")
 }
 ```
 
@@ -81,7 +81,7 @@ dependencies {
 2. Do file `.aar` đơn lẻ không tự kéo transitive dependencies, hãy khai báo đủ trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation(files("libs/admob-kit-1.1.2.aar"))
+    implementation(files("libs/admob-kit-1.2.0.aar"))
 
     // Transitive dependencies cần thiết khi dùng .aar trực tiếp
     implementation("com.google.android.gms:play-services-ads:25.4.0")
@@ -172,3 +172,10 @@ AdMobKit.loadAndShowInterstitial(activity) {
 - Frequency cap Interstitial cập nhật mốc thời gian tại `onAdShowedFullScreenContent()` (thời điểm hiển thị thực tế) thay vì khi đóng quảng cáo.
 - Thống nhất trạng thái request theo Ad Unit ID giữa `preloadInterstitial` và `loadAndShowInterstitial`: nếu đang preload thì `loadAndShowInterstitial` ghép chờ kết quả chung, không gửi request trùng.
 - Cập nhật `README.md` đúng theo kiến trúc `BannerAdController` và phân biệt rõ `widthDp` của `AdBannerView` với `rememberBannerAdController`.
+
+### Thay đổi trong v1.2.0
+- **Khóa hiển thị Interstitial toàn cục (`isShowingInterstitial`):** đảm bảo tại một thời điểm chỉ một Interstitial hiển thị trên toàn app; request khác sẽ bỏ qua an toàn và gọi `onDismissed()` (nếu ad mới tải xong thì giữ cache cho lần sau).
+- **Bật/tắt quảng cáo toàn cục (`adsEnabled` / `AdMobKit.setAdsEnabled(enabled)`):** hỗ trợ gói Remove Ads (IAP) hoặc Remote Config; khi tắt thì `AdBannerView` tự thu gọn và Interstitial bỏ qua ngay.
+- **Hạn sử dụng cache Interstitial (`interstitialCacheMaxAgeMs`):** mặc định 55 phút theo khuyến nghị của AdMob.
+- **Sửa các điểm edge-case:** dùng `ImageLoader` singleton cho banner fallback (tránh rò rỉ tài nguyên Coil), kiểm tra `isConfigured` ở Interstitial (tránh kẹt `inFlightUnitIds`), bọc `key(activeController)` cho `AndroidView`, đồng nhất padding `BannerSkeleton`, tự tải banner khi bật `setAdsEnabled(true)` lúc runtime, và giãn độ rộng Skeleton/Fallback tới `600.dp` khi dùng `BannerSize.ADAPTIVE`.
+- **Analytics hook (`AdEventsListener`):** theo dõi `onBannerImpression`, `onBannerClicked`, `onBannerFailed`, `onInterstitialShowed`, `onInterstitialClicked`, `onInterstitialFailed`.

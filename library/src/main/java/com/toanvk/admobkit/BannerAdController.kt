@@ -83,7 +83,20 @@ class BannerAdController(
                     if (!isDestroyed) {
                         _bannerAdState.value = BannerAdState.FAILED
                         AdMobKit.log("Banner ad failed to load ($resolvedAdUnitId): ${error.message}")
+                        AdMobKit.currentConfig.eventsListener?.onBannerFailed(resolvedAdUnitId, error.code, error.message)
                         scheduleRetry()
+                    }
+                }
+
+                override fun onAdImpression() {
+                    if (!isDestroyed) {
+                        AdMobKit.currentConfig.eventsListener?.onBannerImpression(resolvedAdUnitId)
+                    }
+                }
+
+                override fun onAdClicked() {
+                    if (!isDestroyed) {
+                        AdMobKit.currentConfig.eventsListener?.onBannerClicked(resolvedAdUnitId)
                     }
                 }
             }
@@ -97,7 +110,7 @@ class BannerAdController(
                 AdMobKit.log("AdMobKit.initialize() was not called — switching to fallback state.")
                 _bannerAdState.value = BannerAdState.FAILED
             }
-            else -> loadWhenSdkReady()
+            else -> observeAndLoadWhenReady()
         }
     }
 
@@ -106,7 +119,7 @@ class BannerAdController(
 
     /** Yêu cầu tải lại Banner thủ công (giữ nguyên giao diện hiện tại, không nháy Skeleton). */
     fun reload() {
-        if (isDestroyed || resolvedAdUnitId.isBlank() || !AdMobKit.isInitialized.value) return
+        if (isDestroyed || !AdMobKit.adsEnabled.value || resolvedAdUnitId.isBlank() || !AdMobKit.isInitialized.value) return
         adView?.loadAd(AdRequest.Builder().build())
     }
 
@@ -150,14 +163,15 @@ class BannerAdController(
         }
     }
 
-    private fun loadWhenSdkReady() {
+    private fun observeAndLoadWhenReady() {
         if (hasRequestedInitialLoad || isDestroyed) return
 
-        if (AdMobKit.isInitialized.value) {
+        if (AdMobKit.isInitialized.value && AdMobKit.adsEnabled.value) {
             requestLoadAd()
         } else {
-            AdMobKit.log("AdMob not yet initialized — banner will load after init.")
+            AdMobKit.log("Waiting for AdMob SDK init & adsEnabled before loading banner.")
             scope.launch {
+                AdMobKit.adsEnabled.first { it }
                 AdMobKit.isInitialized.first { it }
                 if (!isDestroyed) {
                     requestLoadAd()

@@ -62,9 +62,19 @@ class AdKitLogicTest {
     @Test
     fun `AdKitConfig defaults are safe for shared use`() {
         val cfg = AdKitConfig()
+        assertTrue(cfg.adsEnabled)
         assertEquals(BannerSize.STANDARD, cfg.bannerSize)
         assertTrue(cfg.interstitialLoadTimeoutMs > 0L)
+        assertTrue(cfg.interstitialCacheMaxAgeMs > 0L)
         assertTrue(cfg.bannerMaxRetries > 0)
         assertTrue(cfg.defaultFallbackItems.isEmpty())
+    }
+
+    @Test
+    fun `isInterstitialCacheExpired respects cache max age`() {
+        val maxAge = 55 * 60 * 1000L
+        assertFalse(isInterstitialCacheExpired(loadedAtMs = 1_000L, nowMs = 1_000L + 60_000L, maxAgeMs = maxAge))
+        assertTrue(isInterstitialCacheExpired(loadedAtMs = 1_000L, nowMs = 1_000L + maxAge, maxAgeMs = maxAge))
+        assertFalse(isInterstitialCacheExpired(loadedAtMs = 1_000L, nowMs = 10_000_000L, maxAgeMs = 0L))
     }
 }
