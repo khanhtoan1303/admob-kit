@@ -1,15 +1,15 @@
 # AdMob Kit (`com.github.khanhtoan1303:admob-kit`)
 
 Thư viện Compose + AdMob dùng chung cho các ứng dụng Android:
-- Khởi tạo động thông qua `AdKitConfig` (Ad Unit IDs, frequency cap, content rating, age restriction, test device IDs, logger).
-- `AdBannerView` dùng chung 1 `AdView` singleton (`320×50 BANNER`) tránh nháy/tải lại khi chuyển tab.
-- Tách biệt nội dung phía trên (`HorizontalDivider` + padding chống bấm nhầm), giữ cố định chiều cao `50.dp` tránh nhảy layout.
-- Skeleton shimmer khi đang tải và **Fallback Carousel** tự động xoay vòng (3–5s) khi lỗi/offline, hỗ trợ logo **PNG & SVG** (tự ẩn ảnh nếu `logo == null`, đứng yên nếu chỉ có 1 item).
-- Quản lý Interstitial (preload + frequency cap).
+- Khởi tạo động một lần thông qua `AdKitConfig` (Ad Unit IDs, kích thước Banner `STANDARD` / `ADAPTIVE`, frequency cap, content rating, age restriction, test device IDs, logger).
+- `BannerAdController` quản lý vòng đời `AdView` (`resume`, `pause`, `destroy`) gắn với Activity/Composable; hỗ trợ chia sẻ qua `LocalBannerAdController` trong app Single-Activity.
+- Tách biệt nội dung phía trên (`HorizontalDivider` + padding chống bấm nhầm), giữ cố định chiều cao tránh nhảy layout.
+- Skeleton shimmer khi đang tải và **Fallback Carousel** tự động xoay vòng (3–5s) khi lỗi/offline, hỗ trợ logo **PNG & SVG** (tự ẩn ảnh nếu `logo == null`, đứng yên nếu chỉ có 1 item), kèm tự retry có giới hạn.
+- Quản lý Interstitial (preload theo từng Ad Unit ID không trùng request, timeout, frequency cap tính từ lúc hiển thị).
 
 ---
 
-## 3 cách tích hợp vào dự án Android
+## 4 cách tích hợp vào dự án Android
 
 ### Cách 1: Kéo source về build trực tiếp (`includeBuild` / Git Submodule)
 Đặt repo `admob-kit` cạnh project app (hoặc add làm git submodule):
@@ -21,14 +21,14 @@ includeBuild("../admob-kit")
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.1")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.2")
 }
 ```
 
 ---
 
 ### Cách 2: Implement qua JitPack (khuyên dùng cho Public repo — không cần token)
-1. Tạo release/tag trên GitHub (ví dụ `v1.1.1`).
+1. Tạo release/tag trên GitHub (ví dụ `v1.1.2`).
 2. Trong `settings.gradle.kts` của app:
 ```kotlin
 dependencyResolutionManagement {
@@ -42,7 +42,7 @@ dependencyResolutionManagement {
 3. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:v1.1.1")
+    implementation("com.github.khanhtoan1303:admob-kit:v1.1.2")
 }
 ```
 
@@ -70,7 +70,7 @@ dependencyResolutionManagement {
 2. Trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation("com.github.khanhtoan1303:admob-kit:1.1.1")
+    implementation("com.github.khanhtoan1303:admob-kit:1.1.2")
 }
 ```
 
@@ -81,7 +81,7 @@ dependencies {
 2. Do file `.aar` đơn lẻ không tự kéo transitive dependencies, hãy khai báo đủ trong `app/build.gradle.kts`:
 ```kotlin
 dependencies {
-    implementation(files("libs/admob-kit-1.1.1.aar"))
+    implementation(files("libs/admob-kit-1.1.2.aar"))
 
     // Transitive dependencies cần thiết khi dùng .aar trực tiếp
     implementation("com.google.android.gms:play-services-ads:25.4.0")
@@ -165,5 +165,10 @@ AdMobKit.loadAndShowInterstitial(activity) {
 - `AdMobKit.initialize()` an toàn khi gọi nhiều lần / nhiều thread: SDK chỉ khởi tạo một lần, các lần sau chỉ cập nhật config; `onInitialized` luôn chạy trên main thread.
 - `preloadInterstitial` / `loadAndShowInterstitial` chờ SDK khởi tạo xong mới gửi request (timeout vẫn tính từ lúc gọi).
 - Preload Interstitial quản lý riêng theo từng Ad Unit ID (có thể preload nhiều ID song song).
-- `AdBannerView(widthDp = ...)` và `rememberBannerAdController(widthDp = ...)`: Banner adaptive mặc định đo theo chiều rộng vùng chứa thực tế thay vì toàn màn hình.
+- `AdBannerView(widthDp = ...)` mặc định đo theo chiều rộng vùng chứa thực tế qua `BoxWithConstraints`. Riêng `rememberBannerAdController(widthDp = ...)` khi gọi độc lập ở cấp Activity mặc định lấy `screenWidthDp` (truyền `widthDp` thủ công nếu dùng cho container hẹp hơn).
 - `AdMobKit.markInitialized()` không còn public.
+
+### Thay đổi trong v1.1.2
+- Frequency cap Interstitial cập nhật mốc thời gian tại `onAdShowedFullScreenContent()` (thời điểm hiển thị thực tế) thay vì khi đóng quảng cáo.
+- Thống nhất trạng thái request theo Ad Unit ID giữa `preloadInterstitial` và `loadAndShowInterstitial`: nếu đang preload thì `loadAndShowInterstitial` ghép chờ kết quả chung, không gửi request trùng.
+- Cập nhật `README.md` đúng theo kiến trúc `BannerAdController` và phân biệt rõ `widthDp` của `AdBannerView` với `rememberBannerAdController`.
